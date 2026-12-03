@@ -67,7 +67,7 @@ namespace BTCPayServer.Controllers
                 }
 
                 var sigParts = BtcPaySig?.Split('=', 2);
-                if (sigParts is null || sigParts.Length != 2 ||
+                if (sigParts is null || sigParts.Length != 2 || sigParts[0] != "sha256" ||
                     !BtcPayService.CheckSecretKey(settings.WebHookSecret, jsonStr, sigParts[1]))
                 {
                     _logger.LogError("Bad secret key");
@@ -79,15 +79,16 @@ namespace BTCPayServer.Controllers
                 // sale apps, pay buttons) can carry any orderId in their
                 // metadata. Only the invoice that was created for this order
                 // at checkout may change it.
-                var storedInvoiceId = order.OrderTags
-                    .FirstOrDefault(t => t.StartsWith("AuthorizationTransactionId#", StringComparison.Ordinal))?
-                    .Split('#', 2)[1];
-                if (string.IsNullOrEmpty(storedInvoiceId))
+                var checkoutInvoiceIds = order.OrderTags
+                    .Where(t => t.StartsWith("AuthorizationTransactionId#", StringComparison.Ordinal))
+                    .Select(t => t.Split('#', 2)[1])
+                    .ToHashSet();
+                if (checkoutInvoiceIds.Count == 0)
                 {
                     _logger.LogError("Invoice for order {0} was not created by BTCPay checkout", order.Id);
                     return StatusCode(StatusCodes.Status422UnprocessableEntity);
                 }
-                if (webhookEvent.InvoiceId != storedInvoiceId)
+                if (!checkoutInvoiceIds.Contains(webhookEvent.InvoiceId))
                 {
                     _logger.LogInformation("Ignored webhook for invoice {0} because it was not created for order {1}", webhookEvent.InvoiceId, order.Id);
                     return Ok();

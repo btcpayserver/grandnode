@@ -14,6 +14,7 @@ using Grand.Web.Common.Security.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Payments.BTCPayServer.Models;
 using Payments.BTCPayServer.Services;
@@ -129,6 +130,7 @@ namespace Payments.BTCPayServer.Controllers
                 settings.BtcPayStoreID = "";
                 settings.WebHookSecret = "";
                 settings.BtcPayUrl = "";
+                settings.Authorizestate = "";
                 await _settingService.SaveSetting<BtcPaySettings>(settings, storeScope);
                 await _settingService.ClearCache();
                 ModelState.Clear();
@@ -151,12 +153,27 @@ namespace Payments.BTCPayServer.Controllers
 
             if (command == "getautomaticapikeyconfig")
             {
-                settings.BtcPayUrl = model.BtcPayUrl;
-                settings.Authorizestate = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+                Uri? btcpayUri = null;
+                if (string.IsNullOrEmpty(model.BtcPayUrl) ||
+                    !Uri.TryCreate(model.BtcPayUrl, UriKind.Absolute, out btcpayUri) ||
+                    btcpayUri == null)
+                {
+                    Error("Cannot generate automatic configuration URL. Please check your BTCPay URL.");
+                    return await Configure();
+                }
+
+                // pending configuration: the state token, its expiry and the
+                // BTCPay url travel together and are only applied to the
+                // active settings after the flow completes; the previous
+                // configuration stays intact when the flow is abandoned
+                var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+                var expiry = DateTimeOffset.UtcNow.AddMinutes(15).ToUnixTimeSeconds().ToString();
+                var pendingUrl = EncodeUrlSafeBase64(Encoding.UTF8.GetBytes(btcpayUri.ToString()));
+                settings.Authorizestate = $"{token}:{expiry}:{pendingUrl}";
                 await _settingService.SaveSetting<BtcPaySettings>(settings, storeScope);
                 await _settingService.ClearCache();
 
-                string? result = GetRedirectUri(settings);
+                string? result = GetRedirectUri(btcpayUri, settings.Authorizestate);
                 if (result != null)
                 {
                     return Redirect(result);
@@ -194,65 +211,96 @@ namespace Payments.BTCPayServer.Controllers
         [IgnoreAntiforgeryToken]
         public async Task<IActionResult> GetAutomaticApiKeyConfig(BtcPayConfigModel model)
         {
-            var myStore = _contextAccessor.StoreContext.CurrentStore;
-
-            var settings = await _settingService.LoadSetting<BtcPaySettings>(myStore.Id);
+            // the pending authorization is bound to the store it was issued
+            // for; the request's store context does not necessarily match
+            var storeId = "";
+            var pendingState = "";
+            foreach (var store in await _storeService.GetAllStores())
+            {
+                var pending = await _settingService.LoadSetting<BtcPaySettings>(store.Id);
+                if (!string.IsNullOrEmpty(pending.Authorizestate) &&
+                    model.State == pending.Authorizestate)
+                {
+                    storeId = store.Id;
+                    pendingState = pending.Authorizestate;
+                    break;
+                }
+            }
 
             // the state was issued when the merchant clicked "Configure automatically";
-            // it is single-use and required before any credential is accepted
-            if (string.IsNullOrEmpty(settings.Authorizestate) || model.State != settings.Authorizestate)
+            // format {token}:{expiry unix seconds}:{base64url btcpay url}
+            var stateParts = pendingState.Split(':');
+            if (stateParts.Length != 3 ||
+                !long.TryParse(stateParts[1], out var expiry) ||
+                expiry < DateTimeOffset.UtcNow.ToUnixTimeSeconds())
             {
                 _logger.LogError("GetAutomaticApiKeyConfig(): invalid or expired state");
                 return NotFound();
             }
+
+            var settings = await _settingService.LoadSetting<BtcPaySettings>(storeId);
+
+            // consume the state before any external call; one pending
+            // authorization can only be completed once
             settings.Authorizestate = "";
+            await _settingService.SaveSetting<BtcPaySettings>(settings, storeId);
+            await _settingService.ClearCache();
+
+            var pendingUrl = Encoding.UTF8.GetString(DecodeUrlSafeBase64(stateParts[2]));
 
             try
             {
+                settings.BtcPayUrl = pendingUrl;
                 settings.ApiKey = model.ApiKey;
                 settings.BtcPayStoreID = model.Scope;
 
-                try
+                if (string.IsNullOrEmpty(settings.BtcPayStoreID))
                 {
-                    if (string.IsNullOrEmpty(settings.BtcPayStoreID))
-                    {
-                        settings.BtcPayStoreID = await _btcPayService().GetStoreId(settings);
-                    }
-
-                    if (string.IsNullOrEmpty(settings.WebHookSecret))
-                    {
-                        var webhookUrl = myStore.Url + "PaymentBTCPayServer/Process";
-                        settings.WebHookSecret = await _btcPayService().CreateWebHook(settings, webhookUrl.ToString());
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError("1- " + ex.Message);
+                    settings.BtcPayStoreID = await _btcPayService().GetStoreId(settings);
                 }
 
-                _paymentSettings.ActivePaymentProviderSystemNames.Add("Payments.BTCPayServer");
-
-                await _settingService.SaveSetting<PaymentSettings>(_paymentSettings);
-                await _settingService.SaveSetting<BtcPaySettings>(settings, myStore.Id);
-                await _settingService.ClearCache();
-
-                Success("Settings automatically configured and payment method activated.");
-
-
+                // (re)create the webhook for this store url; switching to
+                // another BTCPay instance or store rotates the secret instead
+                // of keeping an incompatible one
+                var store = await _storeService.GetStoreById(storeId);
+                var webhookUrl = store.Url + "PaymentBTCPayServer/Process";
+                settings.WebHookSecret = await _btcPayService().CreateWebHook(settings, webhookUrl);
             }
             catch (Exception ex)
             {
-                _logger.LogError("2- " + ex.Message);
-
+                _logger.LogError("GetAutomaticApiKeyConfig(): " + ex.Message);
+                Error("Automatic configuration failed. The previous configuration was kept.");
+                return RedirectToAction(nameof(Configure));
             }
+
+            // all required settings verified - activate the payment method
+            // for the store the authorization was issued for
+            var paymentSettings = await _settingService.LoadSetting<PaymentSettings>(storeId);
+            paymentSettings.ActivePaymentProviderSystemNames.Add("Payments.BTCPayServer");
+            await _settingService.SaveSetting<PaymentSettings>(paymentSettings, storeId);
+            await _settingService.SaveSetting<BtcPaySettings>(settings, storeId);
+            await _settingService.ClearCache();
+
+            Success("Settings automatically configured and payment method activated.");
             return RedirectToAction(nameof(Configure));
 
         }
 
-        private string? GetRedirectUri(BtcPaySettings btcPaySettings)
+        private static string EncodeUrlSafeBase64(byte[] data)
         {
-            if (string.IsNullOrEmpty(btcPaySettings?.BtcPayUrl) ||
-                !Uri.TryCreate(btcPaySettings?.BtcPayUrl, UriKind.Absolute, out var btcpayUri))
+            return Convert.ToBase64String(data).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+        }
+
+        private static byte[] DecodeUrlSafeBase64(string data)
+        {
+            var padded = data.Replace('-', '+').Replace('_', '/');
+            var padding = (4 - padded.Length % 4) % 4;
+            return Convert.FromBase64String(padded.PadRight(padded.Length + padding, '='));
+        }
+
+        private string? GetRedirectUri(Uri btcpayUri, string state)
+        {
+            if (btcpayUri == null || string.IsNullOrEmpty(state))
             {
                 return null;
             }
@@ -261,7 +309,7 @@ namespace Payments.BTCPayServer.Controllers
 
             var adminUrl = new Uri(new Uri("https://" + Request.Host.Value),
                 _linkGenerator.GetPathByAction(HttpContext, "GetAutomaticApiKeyConfig", "PaymentBTCPayConfig",
-                    new { state = btcPaySettings.Authorizestate, area = "" }));
+                    new { state = state, area = "" }));
             var uri = BTCPayServerClient.GenerateAuthorizeUri(btcpayUri,
                 new[]
                 {

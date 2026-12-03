@@ -41,7 +41,7 @@
                         <admin-label asp-for="ApiKey" class="control-label" />
                     </div>
                     <div class="col-md-9">
-                        <input asp-for="ApiKey" type="password" autocomplete="new-password" class="form-control" />
+                        <input asp-for="ApiKey" type="password" autocomplete="new-password" class="form-control" placeholder="@(string.IsNullOrEmpty(Model.ApiKey) ? "" : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved)")" />
                         <span asp-validation-for="ApiKey"></span>
                     </div>
                 </div>
@@ -74,7 +74,7 @@
                         <admin-label asp-for="WebHookSecret" class="control-label" />
                     </div>
                     <div class="col-md-9">
-                        <input asp-for="WebHookSecret" type="password" autocomplete="new-password" class="form-control" />
+                        <input asp-for="WebHookSecret" type="password" autocomplete="new-password" class="form-control" placeholder="@(string.IsNullOrEmpty(Model.WebHookSecret) ? "" : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved)")" />
                         <span asp-validation-for="WebHookSecret"></span>
                     </div>
                 </div>

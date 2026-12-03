@@ -26,7 +26,7 @@ namespace Payments.BTCPayServer
 
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly IServiceProvider _serviceProvider;
-        private readonly IWorkContext _workContext;
+        private readonly IContextAccessor _contextAccessor;
         private readonly ILogger <BTCPayServerPaymentProvider> _logger;
         private readonly IOrderService _orderService;
         private readonly LinkGenerator _linkGenerator;
@@ -37,7 +37,7 @@ namespace Payments.BTCPayServer
             IHttpContextAccessor httpContextAccessor,
             ITranslationService translationService,
             IServiceProvider serviceProvider,
-            IWorkContext workContext,
+            IContextAccessor contextAccessor,
             BtcPaySettings btcPaySettings,
             LinkGenerator linkGenerator,
             IOrderService orderService,
@@ -47,7 +47,7 @@ namespace Payments.BTCPayServer
             _httpContextAccessor = httpContextAccessor;
             _translationService = translationService;
             _serviceProvider = serviceProvider;
-            _workContext = workContext;
+            _contextAccessor = contextAccessor;
             _btcPaySettings = btcPaySettings;
             _linkGenerator = linkGenerator;
             _orderService = orderService;
@@ -133,7 +133,7 @@ namespace Payments.BTCPayServer
             if (!(result > 0)) return result;
 
             var currencyService = _serviceProvider.GetRequiredService<ICurrencyService>();            
-            result = await currencyService.ConvertFromPrimaryStoreCurrency(result, _workContext.WorkingCurrency);
+            result = await currencyService.ConvertFromPrimaryStoreCurrency(result, _contextAccessor.WorkContext.WorkingCurrency);
 
             return result;
         }
@@ -175,14 +175,14 @@ namespace Payments.BTCPayServer
         {
             // implement process payment
             Order? order = null;
-            var myStore = _workContext.CurrentStore;
+            var myStore = _contextAccessor.StoreContext.CurrentStore;
             try
             {
 
-                var lang = _workContext.WorkingLanguage;
+                var lang = _contextAccessor.WorkContext.WorkingLanguage;
                 var langCode = (lang == null) ? "en" : lang.UniqueSeoCode;
 
-                Customer? myCustomer = _workContext.CurrentCustomer;
+                Customer? myCustomer = _contextAccessor.WorkContext.CurrentCustomer;
 
                 var invoice = await _btcPayService().CreateInvoice(_btcPaySettings, new PaymentDataModel() {
                     CurrencyCode = paymentTransaction.CurrencyCode,

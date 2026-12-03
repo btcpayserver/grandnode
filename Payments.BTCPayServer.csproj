@@ -3,6 +3,8 @@
 	<PropertyGroup>
 		<AddRazorSupportForMvc>true</AddRazorSupportForMvc>
 		<StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+		<!-- the plugin pins its own BTCPayServer.Client version -->
+		<ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
@@ -16,7 +18,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-	  <PackageReference Include="BTCPayServer.Client" />
+	  <PackageReference Include="BTCPayServer.Client" Version="2.0.1" />
 	</ItemGroup>
 
 	<ItemGroup>

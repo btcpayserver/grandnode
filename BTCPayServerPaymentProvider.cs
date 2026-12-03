@@ -175,7 +175,7 @@ namespace Payments.BTCPayServer
         {
             // implement process payment
             Order? order = null;
-            var myStore = _workContext.CurrentStore;
+            var myStore = _workContext.StoreManager;
             try
             {
 

@@ -5,5 +5,5 @@
     Group = "Payment methods",
     SystemName = "Payments.BTCPayServer",
     Author = "Nisaba Solutions",
-    Version = "2.3.0"
+    Version = "2.4.0"
 )]

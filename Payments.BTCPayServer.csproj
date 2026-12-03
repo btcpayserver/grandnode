@@ -3,6 +3,9 @@
 	<PropertyGroup>
 		<AddRazorSupportForMvc>true</AddRazorSupportForMvc>
 		<StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+		<!-- the plugin must stay buildable in core versions without a
+		     BTCPayServer.Client PackageVersion pin (2.3) and with CPM (2.4) -->
+		<ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
@@ -16,7 +19,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-	  <PackageReference Include="BTCPayServer.Client" />
+	  <PackageReference Include="BTCPayServer.Client" Version="2.4.4" />
 	</ItemGroup>
 
 	<ItemGroup>

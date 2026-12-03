@@ -17,14 +17,14 @@ namespace Payments.BTCPayServer.Controllers
         [AllowAnonymous]
         [HttpPost]
         [IgnoreAntiforgeryToken]
-        public IActionResult GetAutomaticApiKeyConfig(string ssid, string btcpayuri)
+        public IActionResult GetAutomaticApiKeyConfig(string state)
         {
             Request.Form.TryGetValue("apiKey", out var apiKey);
             Request.Form.TryGetValue("permissions[]", out var permissions);
 
             Permission.TryParse(permissions.FirstOrDefault(), out var permission);
 
-            var model = new BtcPayConfigModel(ssid, btcpayuri, permission.Scope, apiKey!);
+            var model = new BtcPayConfigModel(state, permission.Scope, apiKey!);
             return View(model);
         }
     }

@@ -116,6 +116,12 @@ namespace Payments.BTCPayServer.Controllers
             var storeScope = await GetActiveStore();
             var settings = await _settingService.LoadSetting<BtcPaySettings>(storeScope);
 
+            // the credential fields are masked; a blank submit means
+            // "keep the stored value"
+            if (string.IsNullOrWhiteSpace(model.ApiKey))
+                model.ApiKey = settings.ApiKey;
+            if (string.IsNullOrWhiteSpace(model.WebHookSecret))
+                model.WebHookSecret = settings.WebHookSecret;
 
             if (command == "delete")
             {

@@ -1,0 +1,23 @@
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8092:8080"
+    environment:
+      - Security__UseForwardedHeaders=true
+    volumes:
+      - grandnode_appdata:/app/App_Data
+      - grandnode_media:/app/media
+    depends_on:
+      - mongo
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    volumes:
+      - grandnode_db:/data/db
+
+volumes:
+  grandnode_db:
+  grandnode_appdata:
+  grandnode_media:

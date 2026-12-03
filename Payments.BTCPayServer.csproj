@@ -6,6 +6,8 @@
 		<!-- the plugin must stay buildable in core versions without a
 		     BTCPayServer.Client PackageVersion pin (2.3) and with CPM (2.4) -->
 		<ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+		<!-- ship NuGet dependencies (BTCPayServer.Client) with the plugin -->
+		<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">

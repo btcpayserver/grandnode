@@ -1,0 +1,171 @@
+name: Create Release
+
+# Builds the plugin against the pinned GrandNode release for the tag prefix
+# (v2.3.* -> core 2.3.0 on .NET 9, v2.4.* -> core 2.4.1 on .NET 10) and
+# publishes Payments.BTCPayServer-GrandNode.zip containing a
+# Payments.BTCPayServer/<grandnode minor>/Payments.BTCPayServer folder per
+# supported version. A manual dispatch builds all legs without creating a
+# release (dry run).
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PLUGIN_PROJECT: Plugins/Payments.BTCPayServer/Payments.BTCPayServer.csproj
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gn_version: '2.3'
+            core_tag: '2.3.0'
+            dotnet: '9.0.100'
+          - gn_version: '2.4'
+            core_tag: '2.4.1'
+            dotnet: '10.0.301'
+    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, format('v{0}', matrix.gn_version)) }}
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+
+      - name: Set up .NET ${{ matrix.dotnet }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.dotnet }}
+
+      - name: Fetch GrandNode ${{ matrix.core_tag }}
+        run: |
+          git clone --depth 1 --branch "${{ matrix.core_tag }}" \
+            https://github.com/grandnode/grandnode2.git "$RUNNER_TEMP/core"
+
+      - name: Inject plugin into the GrandNode tree
+        run: |
+          rsync -a --exclude .git/ --exclude .github/ \
+            ./ "$RUNNER_TEMP/core/src/Plugins/Payments.BTCPayServer/"
+
+      - name: Build the plugin against the GrandNode core
+        run: |
+          cd "$RUNNER_TEMP/core/src"
+          dotnet build "$PLUGIN_PROJECT" -c Release --nologo
+
+      - name: Publish the plugin (yields the package dependency closure)
+        run: |
+          cd "$RUNNER_TEMP/core/src"
+          dotnet publish "$PLUGIN_PROJECT" -c Release -o "$RUNNER_TEMP/publish" --nologo
+
+      - name: Assemble the version folder
+        run: |
+          python3 - <<'EOF'
+          import json, os, shutil
+
+          src = os.path.join(os.environ['RUNNER_TEMP'], 'core', 'src', 'Web', 'Grand.Web', 'Plugins', 'Payments.BTCPayServer')
+          pub = os.path.join(os.environ['RUNNER_TEMP'], 'publish')
+          stage = os.path.join(os.environ['GITHUB_WORKSPACE'], 'dist', 'Payments.BTCPayServer', os.environ['GN_VERSION'], 'Payments.BTCPayServer')
+          os.makedirs(stage)
+
+          # plugin output: dll, deps.json, content; the Grand.* core assemblies
+          # are provided by the host application and are not shipped
+          for f in os.listdir(src):
+              p = os.path.join(src, f)
+              if f in ('refs', 'Properties', 'obj', 'bin') or (f.startswith('Grand.') and f.endswith('.dll')):
+                  continue
+              (shutil.copytree if os.path.isdir(p) else shutil.copy2)(p, os.path.join(stage, f))
+
+          # package closure for the BTCPayServer.Client dependency graph,
+          # resolved from the publish output
+          deps = json.load(open(os.path.join(src, 'Payments.BTCPayServer.deps.json')))
+          graph = {pkg.split('/')[0]: meta.get('dependencies', {})
+                   for pkg, meta in list(deps['targets'].values())[0].items()}
+          needed, stack = set(), ['BTCPayServer.Client']
+          while stack:
+              name = stack.pop()
+              if name in needed or name.startswith('Grand.'):
+                  continue
+              needed.add(name)
+              stack.extend(graph.get(name, {}).keys())
+          for name in sorted(needed):
+              dll = name + '.dll'
+              source = os.path.join(pub, dll)
+              if os.path.exists(source):
+                  shutil.copy2(source, os.path.join(stage, dll))
+              else:
+                  print(f'WARNING: {dll} not found in the publish output')
+          print('assembled:', sorted(os.listdir(stage)))
+          EOF
+        env:
+          GN_VERSION: ${{ matrix.gn_version }}
+
+      - name: Verify the version folder
+        run: |
+          DIR="$GITHUB_WORKSPACE/dist/Payments.BTCPayServer/${{ matrix.gn_version }}/Payments.BTCPayServer"
+          for f in Payments.BTCPayServer.dll Payments.BTCPayServer.deps.json logo.jpg BTCPayServer.Client.dll; do
+            test -f "$DIR/$f" || { echo "MISSING: $f"; exit 1; }
+          done
+          echo "plugin folder OK (${{ matrix.core_tag }})"
+
+      - name: Upload version folder artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-gn${{ matrix.gn_version }}
+          path: ${{ github.workspace }}/dist/Payments.BTCPayServer/${{ matrix.gn_version }}
+          retention-days: 7
+
+  release:
+    needs: build
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download version folders
+        uses: actions/download-artifact@v4
+        with:
+          path: staging
+
+      - name: Assemble the release zip
+        run: |
+          mkdir -p ziproot/Payments.BTCPayServer
+          for dir in staging/plugin-gn*/; do
+            gn="$(basename "$dir" | sed 's/plugin-gn//')"
+            mkdir -p "ziproot/Payments.BTCPayServer/$gn"
+            cp -r "$dir/." "ziproot/Payments.BTCPayServer/$gn/"
+          done
+          ls ziproot/Payments.BTCPayServer
+          cd ziproot
+          zip -r "$GITHUB_WORKSPACE/Payments.BTCPayServer-GrandNode.zip" Payments.BTCPayServer
+
+      - name: Verify the release zip
+        run: |
+          python3 - <<'EOF'
+          import os, zipfile
+          legs = [d for d in os.listdir('staging') if d.startswith('plugin-gn')]
+          assert legs, 'no version folders downloaded'
+          z = zipfile.ZipFile('Payments.BTCPayServer-GrandNode.zip')
+          names = z.namelist()
+          assert sorted({n.split('/')[0] for n in names}) == ['Payments.BTCPayServer']
+          for leg in legs:
+              gn = leg[len('plugin-gn'):]
+              base = f'Payments.BTCPayServer/{gn}/Payments.BTCPayServer'
+              for f in ('Payments.BTCPayServer.dll', 'Payments.BTCPayServer.deps.json', 'logo.jpg', 'BTCPayServer.Client.dll'):
+                  assert f'{base}/{f}' in names, f'{gn}: {f} missing'
+              print(f'{gn}: OK')
+          print(f'zip OK: {len(names)} entries, {os.path.getsize("Payments.BTCPayServer-GrandNode.zip")} bytes')
+          EOF
+
+      - name: Create Release and upload asset
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" Payments.BTCPayServer-GrandNode.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "BTCPay Plugin for GrandNode $GITHUB_REF_NAME" \
+            --notes "BTCPay Server payment plugin for GrandNode, $GITHUB_REF_NAME.
+
+          The zip contains a build of the plugin per supported GrandNode version (a Payments.BTCPayServer folder per version). Upload the folder matching your GrandNode version to your store's Plugins directory, or install it from the admin area."

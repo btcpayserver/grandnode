@@ -35,13 +35,26 @@ namespace Payments.BTCPayServer.Services
 
         public static bool CheckSecretKey(string key, string message, string signature)
         {
-            var msgBytes = HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(message));
-            string hashString = string.Empty;
-            foreach (byte x in msgBytes)
+            if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(signature))
+                return false;
+
+            // BTCPay signs webhooks with HMAC-SHA256 given as a 64 character
+            // hex string; malformed signatures are rejected before comparing
+            if (signature.Length != 64)
+                return false;
+
+            byte[] providedSignature;
+            try
             {
-                hashString += String.Format("{0:x2}", x);
+                providedSignature = Convert.FromHexString(signature);
             }
-            return (hashString == signature);
+            catch (Exception ex) when (ex is FormatException or ArgumentException)
+            {
+                return false;
+            }
+
+            var expectedSignature = HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(message));
+            return CryptographicOperations.FixedTimeEquals(expectedSignature, providedSignature);
         }
 
         public async Task<InvoiceData> CreateInvoice(BtcPaySettings settings, PaymentDataModel paymentData)
@@ -74,7 +87,7 @@ namespace Payments.BTCPayServer.Services
         public async Task<string> CreateRefund(BtcPaySettings settings, RefundPaymentRequest refundRequest)
         {
             var client = GetClient(settings);
-            var invoice = await client.GetInvoicePaymentMethods(settings.BtcPayStoreID,
+            var invoice = await client.GetInvoicePaymentMethods(
                 refundRequest.PaymentTransaction.AuthorizationTransactionId);
             var pm = (invoice.FirstOrDefault(p => p.Payments.Any()) ?? invoice.First()).PaymentMethodId;
             var refundInvoiceRequest = new RefundInvoiceRequest() {
@@ -96,7 +109,7 @@ namespace Payments.BTCPayServer.Services
             }
 
 
-            var refund = await client.RefundInvoice(settings.BtcPayStoreID,
+            var refund = await client.RefundInvoice(
                 refundRequest.PaymentTransaction.AuthorizationTransactionId, refundInvoiceRequest);
 
             return refund.ViewLink;
@@ -180,7 +193,10 @@ namespace Payments.BTCPayServer.Services
                 {
                     var paymentTransaction = await _paymentTransactionService.GetOrderByGuid(order.OrderGuid);
                     paymentTransaction.PaidAmount = order.PaidAmount;
-                    paymentTransaction.AuthorizationTransactionId = invoiceData.Id;
+                    if (string.IsNullOrEmpty(paymentTransaction.AuthorizationTransactionId))
+                    {
+                        paymentTransaction.AuthorizationTransactionId = invoiceData.Id;
+                    }
                     paymentTransaction.TransactionStatus = Grand.Domain.Payments.TransactionStatus.Paid;
                     await _paymentTransactionService.UpdatePaymentTransaction(paymentTransaction);
                 }
@@ -239,7 +255,7 @@ namespace Payments.BTCPayServer.Services
             var existingWebHook = existing.Where(x => x.Url == webHookUrl);
             foreach (var webhookData in existingWebHook)
             {
-                await client.DeleteWebhook(settings.BtcPayStoreID, webhookData.Id);
+                await client.DeleteWebhook(webhookData.Id);
             }
 
             var response = await client.CreateWebhook(settings.BtcPayStoreID,
@@ -262,7 +278,7 @@ namespace Payments.BTCPayServer.Services
         public async Task<InvoiceData> GetInvoice(BtcPaySettings settings, string invoiceId)
         {
             var client = GetClient(settings);
-            return await client.GetInvoice(settings.BtcPayStoreID, invoiceId);
+            return await client.GetInvoice(invoiceId);
         }
 
         public BTCPayServerClient GetClient(BtcPaySettings settings)

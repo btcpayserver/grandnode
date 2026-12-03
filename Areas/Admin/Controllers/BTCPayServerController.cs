@@ -13,6 +13,7 @@ using Grand.Web.Common.Filters;
 using Grand.Web.Common.Security.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Payments.BTCPayServer.Models;
 using Payments.BTCPayServer.Services;
@@ -27,7 +28,7 @@ namespace Payments.BTCPayServer.Controllers
     {
         #region Fields
 
-        private readonly IWorkContext _workContext;
+        private readonly IContextAccessor _contextAccessor;
         private readonly IStoreService _storeService;
         private readonly ISettingService _settingService;
         private readonly ITranslationService _translationService;
@@ -42,7 +43,7 @@ namespace Payments.BTCPayServer.Controllers
         #region Ctor
 
         public BTCPayServerController(
-            IWorkContext workContext,
+            IContextAccessor contextAccessor,
             LinkGenerator linkGenerator,
             IStoreService storeService,
             ISettingService settingService,
@@ -53,7 +54,7 @@ namespace Payments.BTCPayServer.Controllers
             Func<BtcPayService> btcPayService)
         {
             _linkGenerator = linkGenerator;
-            _workContext = workContext;
+            _contextAccessor = contextAccessor;
             _storeService = storeService;
             _settingService = settingService;
             _translationService = translationService;
@@ -74,7 +75,7 @@ namespace Payments.BTCPayServer.Controllers
             if (stores.Count == 1)
                 return stores.FirstOrDefault()!.Id;
 
-            var storeId = _workContext.CurrentCustomer.GetUserFieldFromEntity<string>(SystemCustomerFieldNames.AdminAreaStoreScopeConfiguration);
+            var storeId = _contextAccessor.WorkContext.CurrentCustomer.GetUserFieldFromEntity<string>(SystemCustomerFieldNames.AdminAreaStoreScopeConfiguration);
             var store = await _storeService.GetStoreById(storeId);
 
             return store != null ? store.Id : "";
@@ -145,6 +146,7 @@ namespace Payments.BTCPayServer.Controllers
             if (command == "getautomaticapikeyconfig")
             {
                 settings.BtcPayUrl = model.BtcPayUrl;
+                settings.Authorizestate = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
                 await _settingService.SaveSetting<BtcPaySettings>(settings, storeScope);
                 await _settingService.ClearCache();
 
@@ -186,25 +188,27 @@ namespace Payments.BTCPayServer.Controllers
         [IgnoreAntiforgeryToken]
         public async Task<IActionResult> GetAutomaticApiKeyConfig(BtcPayConfigModel model)
         {
-            var myStore = _workContext.CurrentStore;
-
-            if (model.Ssid != myStore.Id)
-            {
-                _logger.LogError("GetAutomaticApiKeyConfig(): NotFound");
-                return NotFound();
-            }
+            var myStore = _contextAccessor.StoreContext.CurrentStore;
 
             var settings = await _settingService.LoadSetting<BtcPaySettings>(myStore.Id);
 
+            // the state was issued when the merchant clicked "Configure automatically";
+            // it is single-use and required before any credential is accepted
+            if (string.IsNullOrEmpty(settings.Authorizestate) || model.State != settings.Authorizestate)
+            {
+                _logger.LogError("GetAutomaticApiKeyConfig(): invalid or expired state");
+                return NotFound();
+            }
+            settings.Authorizestate = "";
+
             try
             {
-                settings.BtcPayUrl = model.Btcpayuri;
                 settings.ApiKey = model.ApiKey;
                 settings.BtcPayStoreID = model.Scope;
 
                 try
                 {
-                    if (model.Scope is null)
+                    if (string.IsNullOrEmpty(settings.BtcPayStoreID))
                     {
                         settings.BtcPayStoreID = await _btcPayService().GetStoreId(settings);
                     }
@@ -247,11 +251,11 @@ namespace Payments.BTCPayServer.Controllers
                 return null;
             }
 
-            var myStore = _workContext.CurrentStore;
+            var myStore = _contextAccessor.StoreContext.CurrentStore;
 
             var adminUrl = new Uri(new Uri("https://" + Request.Host.Value),
                 _linkGenerator.GetPathByAction(HttpContext, "GetAutomaticApiKeyConfig", "PaymentBTCPayConfig",
-                    new { ssid = myStore.Id, btcpayuri = btcpayUri, area = "" }));
+                    new { state = btcPaySettings.Authorizestate, area = "" }));
             var uri = BTCPayServerClient.GenerateAuthorizeUri(btcpayUri,
                 new[]
                 {

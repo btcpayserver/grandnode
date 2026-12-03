@@ -28,7 +28,7 @@ namespace Payments.BTCPayServer.Controllers
     {
         #region Fields
 
-        private readonly IWorkContext _workContext;
+        private readonly IContextAccessor _contextAccessor;
         private readonly IStoreService _storeService;
         private readonly ISettingService _settingService;
         private readonly ITranslationService _translationService;
@@ -43,7 +43,7 @@ namespace Payments.BTCPayServer.Controllers
         #region Ctor
 
         public BTCPayServerController(
-            IWorkContext workContext,
+            IContextAccessor contextAccessor,
             LinkGenerator linkGenerator,
             IStoreService storeService,
             ISettingService settingService,
@@ -54,7 +54,7 @@ namespace Payments.BTCPayServer.Controllers
             Func<BtcPayService> btcPayService)
         {
             _linkGenerator = linkGenerator;
-            _workContext = workContext;
+            _contextAccessor = contextAccessor;
             _storeService = storeService;
             _settingService = settingService;
             _translationService = translationService;
@@ -75,7 +75,7 @@ namespace Payments.BTCPayServer.Controllers
             if (stores.Count == 1)
                 return stores.FirstOrDefault()!.Id;
 
-            var storeId = _workContext.CurrentCustomer.GetUserFieldFromEntity<string>(SystemCustomerFieldNames.AdminAreaStoreScopeConfiguration);
+            var storeId = _contextAccessor.WorkContext.CurrentCustomer.GetUserFieldFromEntity<string>(SystemCustomerFieldNames.AdminAreaStoreScopeConfiguration);
             var store = await _storeService.GetStoreById(storeId);
 
             return store != null ? store.Id : "";
@@ -188,7 +188,7 @@ namespace Payments.BTCPayServer.Controllers
         [IgnoreAntiforgeryToken]
         public async Task<IActionResult> GetAutomaticApiKeyConfig(BtcPayConfigModel model)
         {
-            var myStore = _workContext.StoreManager;
+            var myStore = _contextAccessor.StoreContext.CurrentStore;
 
             var settings = await _settingService.LoadSetting<BtcPaySettings>(myStore.Id);
 
@@ -251,7 +251,7 @@ namespace Payments.BTCPayServer.Controllers
                 return null;
             }
 
-            var myStore = _workContext.StoreManager;
+            var myStore = _contextAccessor.StoreContext.CurrentStore;
 
             var adminUrl = new Uri(new Uri("https://" + Request.Host.Value),
                 _linkGenerator.GetPathByAction(HttpContext, "GetAutomaticApiKeyConfig", "PaymentBTCPayConfig",

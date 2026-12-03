@@ -15,12 +15,12 @@ namespace BTCPayServer.Controllers
     {
         private readonly ISettingService _settingService;
         private readonly IOrderService _orderService;
-        private readonly ILogger _logger;
+        private readonly ILogger<PaymentBTCPayServerController> _logger;
         private readonly Func<BtcPayService> _btcPayService;
 
         public PaymentBTCPayServerController(IOrderService orderService,
             ISettingService settingService,
-            ILogger logger,
+            ILogger<PaymentBTCPayServerController> logger,
             Func<BtcPayService> btcPayService)
         {
             _settingService = settingService;

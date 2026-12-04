@@ -68,13 +68,14 @@ jobs:
           stage = os.path.join(os.environ['GITHUB_WORKSPACE'], 'dist', 'Payments.BTCPayServer', os.environ['GN_VERSION'], 'Payments.BTCPayServer')
           os.makedirs(stage)
 
-          # plugin output: dll, deps.json, content; the Grand.* core assemblies
-          # are provided by the host application and are not shipped
+          # the plugin's own files only - the build output can contain the
+          # whole package closure on cores that copy local lock file
+          # assemblies, and those copies would shadow the host's own
+          # dependency versions at runtime
           for f in os.listdir(src):
-              p = os.path.join(src, f)
-              if f in ('refs', 'Properties', 'obj', 'bin') or (f.startswith('Grand.') and f.endswith('.dll')):
-                  continue
-              (shutil.copytree if os.path.isdir(p) else shutil.copy2)(p, os.path.join(stage, f))
+              if f == 'Payments.BTCPayServer.dll' or f == 'Payments.BTCPayServer.deps.json' \
+                      or f.startswith('Payments.BTCPayServer.') or f == 'logo.jpg':
+                  shutil.copy2(os.path.join(src, f), os.path.join(stage, f))
 
           # package closure for the BTCPayServer.Client dependency graph: walk
           # the dependency graph in deps.json and take the exact runtime

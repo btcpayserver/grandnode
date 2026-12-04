@@ -4,16 +4,18 @@ name: Create Release
 # publishes Payments.BTCPayServer-GrandNode.zip containing a
 # Payments.BTCPayServer/2.4/Payments.BTCPayServer folder.
 # Tag the main branch with a v2.4.* version to create a release; a manual
-# dispatch builds without publishing (dry run).
+# dispatch or a pull request builds and packages without publishing
+# (the zip is uploaded as a workflow artifact).
 
 on:
   push:
     tags:
-      - 'v*'
+      - 'v2.4.*'
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   PLUGIN_PROJECT: Plugins/Payments.BTCPayServer/Payments.BTCPayServer.csproj
@@ -26,10 +28,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout plugin
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@3e891b0cb619bf60e2c25674b222b8940e2e1c25 # v4.1.0
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
@@ -45,6 +49,7 @@ jobs:
 
       - name: Build the plugin against the GrandNode core
         run: |
+          dotnet --version
           cd "$RUNNER_TEMP/core/src"
           dotnet build "$PLUGIN_PROJECT" -c Release --nologo
 
@@ -71,25 +76,36 @@ jobs:
                   continue
               (shutil.copytree if os.path.isdir(p) else shutil.copy2)(p, os.path.join(stage, f))
 
-          # package closure for the BTCPayServer.Client dependency graph,
-          # resolved from the publish output
+          # package closure for the BTCPayServer.Client dependency graph: walk
+          # the dependency graph in deps.json and take the exact runtime
+          # assembly names each package declares (packages may ship multiple
+          # or differently named assemblies, or none for meta packages)
           deps = json.load(open(os.path.join(src, 'Payments.BTCPayServer.deps.json')))
-          graph = {pkg.split('/')[0]: meta.get('dependencies', {})
-                   for pkg, meta in list(deps['targets'].values())[0].items()}
-          needed, stack = set(), ['BTCPayServer.Client']
+          targets = list(deps['targets'].values())[0]
+          graph = {pkg.split('/')[0]: meta for pkg, meta in targets.items()}
+          needed, runtime_dlls, stack = set(), set(), ['BTCPayServer.Client']
           while stack:
               name = stack.pop()
               if name in needed or name.startswith('Grand.'):
                   continue
               needed.add(name)
-              stack.extend(graph.get(name, {}).keys())
-          for name in sorted(needed):
-              dll = name + '.dll'
+              meta = graph.get(name, {})
+              for rt in (meta.get('runtime') or {}):
+                  if rt.endswith('.dll'):
+                      runtime_dlls.add(os.path.basename(rt))
+              stack.extend((meta.get('dependencies') or {}).keys())
+
+          missing = []
+          for dll in sorted(runtime_dlls):
+              if dll.startswith('Grand.') or dll == 'Payments.BTCPayServer.dll':
+                  continue
               source = os.path.join(pub, dll)
               if os.path.exists(source):
                   shutil.copy2(source, os.path.join(stage, dll))
               else:
-                  print(f'WARNING: {dll} not found in the publish output')
+                  missing.append(dll)
+          if missing:
+              raise SystemExit(f'MISSING from publish output: {missing}')
           print('assembled:', sorted(os.listdir(stage)))
           EOF
 
@@ -110,8 +126,9 @@ jobs:
 
   release:
     needs: build
-    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download version folder
         uses: actions/download-artifact@v4
@@ -148,12 +165,22 @@ jobs:
           print(f'zip OK: {len(names)} entries, {os.path.getsize("Payments.BTCPayServer-GrandNode.zip")} bytes')
           EOF
 
+      - name: Upload the release zip for manual inspection (no release created)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Payments.BTCPayServer-GrandNode.zip
+          path: Payments.BTCPayServer-GrandNode.zip
+          retention-days: 7
+        if: ${{ github.event_name != 'push' }}
+
       - name: Create Release and upload asset
+        if: ${{ github.event_name == 'push' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "$GITHUB_REF_NAME" Payments.BTCPayServer-GrandNode.zip \
             --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
             --title "BTCPay Plugin for GrandNode $GITHUB_REF_NAME" \
             --notes "BTCPay Server payment plugin for GrandNode, $GITHUB_REF_NAME.
 

@@ -1,11 +1,10 @@
 name: Create Release
 
-# Builds the plugin against the pinned GrandNode release for the tag prefix
-# (v2.3.* -> core 2.3.0 on .NET 9, v2.4.* -> core 2.4.1 on .NET 10) and
+# Builds the plugin against the pinned GrandNode 2.3.0 core (.NET 9) and
 # publishes Payments.BTCPayServer-GrandNode.zip containing a
-# Payments.BTCPayServer/<grandnode minor>/Payments.BTCPayServer folder per
-# supported version. A manual dispatch builds all legs without creating a
-# release (dry run).
+# Payments.BTCPayServer/2.3/Payments.BTCPayServer folder.
+# Tag the 2.3 branch with a v2.3.* version to create a release; a manual
+# dispatch builds without publishing (dry run).
 
 on:
   push:
@@ -18,33 +17,25 @@ permissions:
 
 env:
   PLUGIN_PROJECT: Plugins/Payments.BTCPayServer/Payments.BTCPayServer.csproj
+  GN_VERSION: '2.3'
+  CORE_TAG: '2.3.0'
+  DOTNET_VERSION: '9.0.100'
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - gn_version: '2.3'
-            core_tag: '2.3.0'
-            dotnet: '9.0.100'
-          - gn_version: '2.4'
-            core_tag: '2.4.1'
-            dotnet: '10.0.301'
-    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, format('v{0}', matrix.gn_version)) }}
     steps:
       - name: Checkout plugin
         uses: actions/checkout@v4
 
-      - name: Set up .NET ${{ matrix.dotnet }}
+      - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: ${{ matrix.dotnet }}
+          dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Fetch GrandNode ${{ matrix.core_tag }}
+      - name: Fetch GrandNode ${{ env.CORE_TAG }}
         run: |
-          git clone --depth 1 --branch "${{ matrix.core_tag }}" \
+          git clone --depth 1 --branch "${{ env.CORE_TAG }}" \
             https://github.com/grandnode/grandnode2.git "$RUNNER_TEMP/core"
 
       - name: Inject plugin into the GrandNode tree
@@ -101,22 +92,20 @@ jobs:
                   print(f'WARNING: {dll} not found in the publish output')
           print('assembled:', sorted(os.listdir(stage)))
           EOF
-        env:
-          GN_VERSION: ${{ matrix.gn_version }}
 
       - name: Verify the version folder
         run: |
-          DIR="$GITHUB_WORKSPACE/dist/Payments.BTCPayServer/${{ matrix.gn_version }}/Payments.BTCPayServer"
+          DIR="$GITHUB_WORKSPACE/dist/Payments.BTCPayServer/${GN_VERSION}/Payments.BTCPayServer"
           for f in Payments.BTCPayServer.dll Payments.BTCPayServer.deps.json logo.jpg BTCPayServer.Client.dll; do
             test -f "$DIR/$f" || { echo "MISSING: $f"; exit 1; }
           done
-          echo "plugin folder OK (${{ matrix.core_tag }})"
+          echo "plugin folder OK (GrandNode $CORE_TAG)"
 
       - name: Upload version folder artifact
         uses: actions/upload-artifact@v4
         with:
-          name: plugin-gn${{ matrix.gn_version }}
-          path: ${{ github.workspace }}/dist/Payments.BTCPayServer/${{ matrix.gn_version }}
+          name: plugin-gn${{ env.GN_VERSION }}
+          path: ${{ github.workspace }}/dist/Payments.BTCPayServer/${{ env.GN_VERSION }}
           retention-days: 7
 
   release:
@@ -124,7 +113,7 @@ jobs:
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Download version folders
+      - name: Download version folder
         uses: actions/download-artifact@v4
         with:
           path: staging
@@ -168,4 +157,4 @@ jobs:
             --title "BTCPay Plugin for GrandNode $GITHUB_REF_NAME" \
             --notes "BTCPay Server payment plugin for GrandNode, $GITHUB_REF_NAME.
 
-          The zip contains a build of the plugin per supported GrandNode version (a Payments.BTCPayServer folder per version). Upload the folder matching your GrandNode version to your store's Plugins directory, or install it from the admin area."
+          The zip contains the Payments.BTCPayServer folder for GrandNode $GN_VERSION. Upload it to your store's Plugins directory, or install it from the admin area."

@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@3e891b0cb619bf60e2c25674b222b8940e2e1c25 # v4.1.0
+        uses: actions/setup-dotnet@3e891b0cb619bf60e2c25674b222b8940e2c1c25 # v4.1.0
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
@@ -181,6 +181,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" Payments.BTCPayServer-GrandNode.zip \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
+            --latest=false \
             --title "BTCPay Plugin for GrandNode $GITHUB_REF_NAME" \
             --notes "BTCPay Server payment plugin for GrandNode, $GITHUB_REF_NAME.
 
